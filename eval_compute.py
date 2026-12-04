@@ -15,6 +15,7 @@ from train_checkpoints import N_DIGITS
 import checkpoint
 
 SMOKE    = os.environ.get("SMOKE") == "1"
+PLOT_ONLY = os.environ.get("PLOT_ONLY") == "1"  # only redraw the plots from the CSVs
 N_RANDOM = 500 if SMOKE else 20_000           # random 10-digit problems (sample_batch, key 777)
 N_CHAIN  = 50 if SMOKE else 1_000             # problems per longest carry chain L = 0..10
 PREFIX   = "results_ckpt/smoke_compute_eval" if SMOKE else "results_ckpt/compute_eval"
@@ -113,9 +114,11 @@ def plot_compute(df, path):
         err_line(ax, g.C, 1 - g.exact, g.n.iloc[0], M_COLORS["exact"], STYLES[arch])
         err_line(ax, g.C, 1 - g.token_acc, g.n.iloc[0] * N_POS, M_COLORS["token"], STYLES[arch], marker="s")
         for _, r in g.iterrows():
-            ax2.scatter(r.loss, r.exact, color=C_COLORS.get(r.C, "#555555"), marker="o" if arch == "dense" else "^",
-                        s=40, zorder=3)
-            ax2.annotate(f"{r.C:.0e}", (r.loss, r.exact), xytext=(5, 3), textcoords="offset points", fontsize=7)
+            err, color, marker = 1 - r.exact, C_COLORS.get(r.C, "#555555"), "o" if arch == "dense" else "^"
+            y = err if err > 0 else 1 / r.n                       # 0 errors: hollow marker at 1/n
+            ax2.scatter(r.loss, y, marker=marker, s=40, zorder=3, lw=1.5,
+                        color=color if err > 0 else "white", edgecolors=color)
+            ax2.annotate(f"{r.C:.0e}", (r.loss, y), xytext=(5, 3), textcoords="offset points", fontsize=7)
     ax.set_xscale("log"), ax.set_yscale("log")
     ax.set_xlabel("compute budget C (FLOPs)"), ax.set_ylabel("error rate")
     ax.set_title("Error rate vs compute", fontsize=11)
@@ -124,10 +127,14 @@ def plot_compute(df, path):
                        Line2D([], [], color="#555555", ls=STYLES["dense"], label="dense"),
                        Line2D([], [], color="#555555", ls=STYLES["moe"], label="MoE"), zero_handle()],
               fontsize=7, frameon=False)
-    ax2.set_xscale("log")
-    ax2.set_xlabel("eval loss (answer-token cross-entropy)"), ax2.set_ylabel("exact-match accuracy")
-    ax2.set_title("Exact-match accuracy vs eval loss (labels: C)", fontsize=11)
-    ax2.legend(handles=[Line2D([], [], ls="", marker=m, color="#555555", label=a) for a, m in [("dense", "o"), ("MoE", "^")]],
+    ys = np.where(df.exact < 1, 1 - df.exact, 1 / df.n)
+    lo, hi = min(df.loss.min(), ys.min()) / 2, max(df.loss.max(), ys.max()) * 2
+    ax2.plot([lo, hi], [lo, hi], ":", color="#9a9a9a", lw=1.5, zorder=1)
+    ax2.set_xscale("log"), ax2.set_yscale("log")
+    ax2.set_xlabel("eval loss (answer-token cross-entropy)"), ax2.set_ylabel("exact-match error (1 - exact)")
+    ax2.set_title("Exact-match error vs eval loss (labels: C)", fontsize=11)
+    ax2.legend(handles=[Line2D([], [], ls="", marker=m, color="#555555", label=a) for a, m in [("dense", "o"), ("MoE", "^")]]
+               + [Line2D([], [], ls=":", color="#9a9a9a", lw=1.5, label="y = x"), zero_handle()],
                fontsize=7, frameon=False)
     for a in (ax, ax2):
         style(a)
@@ -157,7 +164,28 @@ def plot_per_C(df, x_cols, x, n_col, xlabel, xticklabels, title, path):
     fig.savefig(path, dpi=150)
 
 
+def replot(prefix=PREFIX):
+    """Draw the three plots from the CSVs."""
+    df = pd.read_csv(prefix + ".csv").sort_values(["arch", "C"])
+    ch = pd.read_csv(prefix + "_chains.csv")
+    plot_compute(df, prefix + ".png")
+    pos = [f"pos{i}" for i in range(N_POS)]
+    plot_per_C(df, pos, np.arange(N_POS), "n", "answer position (pos0 = most significant)",
+               [str(i) for i in range(N_POS)], f"Error rate by answer position ({ZERO_NOTE})",
+               prefix + "_positions.png")
+    chains_wide = ch.pivot_table(index=["model", "arch", "C"], columns="chain", values="exact", aggfunc="first").reset_index()
+    chains_wide.columns = [c if isinstance(c, str) else f"chain{c}" for c in chains_wide.columns]
+    chains_wide["n"] = ch.groupby("model").n.first().reindex(chains_wide.model).to_numpy()
+    plot_per_C(chains_wide, [f"chain{L}" for L in range(N_DIGITS + 1)], np.arange(N_DIGITS + 1), "n",
+               "longest carry chain L", [str(L) for L in range(N_DIGITS + 1)],
+               f"Error rate by longest carry chain ({ZERO_NOTE})", prefix + "_chains.png")
+    print(df[["model", "exact", "value", "token_acc", "loss", "sweep_loss"]].to_string())
+
+
 if __name__ == "__main__":
+    if PLOT_ONLY:
+        replot()
+        raise SystemExit
     runs = pd.read_csv(RESULTS)
     ckpts = find_checkpoints()
     done = set(pd.read_csv(PREFIX + ".csv").model) if os.path.exists(PREFIX + ".csv") else set()
@@ -182,17 +210,4 @@ if __name__ == "__main__":
               "chain exact L=0..10: " + " ".join(f"{c['exact']:.2f}" for c in chains), flush=True)
 
     if os.path.exists(PREFIX + ".csv"):
-        df = pd.read_csv(PREFIX + ".csv").sort_values(["arch", "C"])
-        ch = pd.read_csv(PREFIX + "_chains.csv")
-        plot_compute(df, PREFIX + ".png")
-        pos = [f"pos{i}" for i in range(N_POS)]
-        plot_per_C(df, pos, np.arange(N_POS), "n", "answer position (pos0 = most significant)",
-                   [str(i) for i in range(N_POS)], f"Error rate by answer position ({ZERO_NOTE})",
-                   PREFIX + "_positions.png")
-        chains_wide = ch.pivot_table(index=["model", "arch", "C"], columns="chain", values="exact").reset_index()
-        chains_wide.columns = [c if isinstance(c, str) else f"chain{c}" for c in chains_wide.columns]
-        chains_wide["n"] = ch.groupby("model").n.first().reindex(chains_wide.model).to_numpy()
-        plot_per_C(chains_wide, [f"chain{L}" for L in range(N_DIGITS + 1)], np.arange(N_DIGITS + 1), "n",
-                   "longest carry chain L", [str(L) for L in range(N_DIGITS + 1)],
-                   f"Error rate by longest carry chain ({ZERO_NOTE})", PREFIX + "_chains.png")
-        print(df[["model", "exact", "value", "token_acc", "loss", "sweep_loss"]].to_string())
+        replot()

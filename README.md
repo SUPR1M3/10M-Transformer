@@ -157,6 +157,7 @@ BUDGETS=3e12,3e13,3e14 python train_checkpoints.py   # 6 more compute-optimal ch
 python data_gen.py                                    # sampler self-checks, including the carry-chain sampler
 SMOKE=1 python eval_compute.py                        # quick check on the smoke checkpoint (500 problems, 50 per chain length)
 python eval_compute.py                                # every {arch}_C{C}_L{L}_D{D} checkpoint in CKPT_DIR -> results_ckpt/compute_eval*
+PLOT_ONLY=1 python eval_compute.py                    # only redraw the three plots from the CSVs
 ```
 
 `eval_compute.py` evaluates every checkpoint in `CKPT_DIR` with greedy decoding. Models already in the CSV are skipped. It writes two CSVs:

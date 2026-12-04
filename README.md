@@ -119,7 +119,14 @@ python eval_length.py                         # -> results_ckpt/length_eval.csv 
 
 `train_checkpoints.py` takes the lowest-loss run of `results/runs.csv` for each arch (dense, MoE) and each C in {1e13, 1e14, 1e15}. It retrains each one with the sweep's config, learning rate, token count and eval set, and saves it as `{arch}_C{C:.0e}_L{L}_D{D}`. Checkpoints that already exist are skipped, so the script can be rerun after a timeout. `retrain.csv` compares each new loss with the sweep loss. Results from a different device can differ somewhat (a CPU retrain of dense 1e13 gave 1.6× the sweep loss).
 
-`eval_length.py` tests 10-digit-trained models on operands with only k digits (k = 1..10), written in the same 10-digit format (`sample_batch_k` in `data_gen.py`). Case `kk` gives both operands k digits. Case `k10` gives `a` k digits and `b` 10 digits. Each case uses 2,000 fixed problems (set with `N_SAMPLES`) and greedy decoding. The CSV holds exact-match accuracy and per-position accuracy (`pos0` = most significant answer position). Five failures per model are printed.
+`eval_length.py` tests 10-digit-trained models on operands with exactly k digits (k = 1..10; the leading digit is 1–9 when k > 1), written in the same 10-digit format (`sample_batch_k` in `data_gen.py`). Case `kk` gives both operands k digits. Case `k10` gives `a` k digits and `b` 10 digits. Each case uses 2,000 fixed problems (set with `N_SAMPLES`) and greedy decoding. The CSV holds:
+
+- `exact`: exact-match accuracy of the answer string
+- `value`: value accuracy, where the answer counts as correct if it equals the true sum as an integer (leading spaces and leading zeros are treated the same)
+- `pad_only_frac`: the fraction of exact-match failures whose value is still correct (only the padding is wrong)
+- `pos0`–`pos10`: per-position accuracy, where `pos0` is the most significant answer position
+
+The plot shows both metrics. Five failures per model are printed.
 
 Two conventions to keep in mind when reading results:
 

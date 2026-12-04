@@ -35,12 +35,17 @@ def sample_batch(key, B, n):
 
 @partial(jax.jit, static_argnums=(1, 2))
 def sample_batch_k(key, B, n, k_a, k_b):
-    """n-digit format, but a has at most k_a digits and b at most k_b (leading digits set to 0)."""
-    ka, kb = jax.random.split(key)
-    da = jax.random.randint(ka, (B, n), 0, 10)
-    db = jax.random.randint(kb, (B, n), 0, 10)
+    """n-digit format, a with exactly k_a digits and b with exactly k_b (leading digit 1-9 if k > 1)."""
+    ka, kb, kla, klb = jax.random.split(key, 4)
     pos = jnp.arange(n)
-    return format_batch(jnp.where(pos >= n - k_a, da, 0), jnp.where(pos >= n - k_b, db, 0))
+
+    def k_digits(kd, kl, k):
+        d = jax.random.randint(kd, (B, n), 0, 10)
+        lead = jax.random.randint(kl, (B, 1), 1, 10)
+        d = jnp.where((pos == n - k) & (k > 1), lead, d)
+        return jnp.where(pos >= n - k, d, 0)
+
+    return format_batch(k_digits(ka, kla, k_a), k_digits(kb, klb, k_b))
 
 
 def format_batch(da, db):

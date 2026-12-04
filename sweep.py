@@ -14,11 +14,12 @@ def n_params(model, config):
         active -= config["L"] * (config["E"] - config["k"]) * 2 * config["D"] * config["F"]
     return active, total, with_emb
 
-def train_run(config, n_tokens, eval_data, eval_every=None, curve_eval_size=4096, return_model=False):
+def train_run(config, n_tokens, eval_data, eval_every=None, curve_eval_size=4096, return_model=False,
+              init_model=None, sampler=sample_batch):
     T = config["seq_len"] - 1
     steps = n_tokens // (config["B"] * T)
     assert steps > 0, f"budget too small: {n_tokens} tokens < one batch"
-    model = Transformer(config, nnx.Rngs(config["seed"]))
+    model = init_model if init_model is not None else Transformer(config, nnx.Rngs(config["seed"]))
     optimizer = Optimizer(model, config, stepct = steps)
     mask = make_mask(config)
     key = jax.random.key(config["seed"] + 1)
@@ -28,7 +29,7 @@ def train_run(config, n_tokens, eval_data, eval_every=None, curve_eval_size=4096
     curve = []
     for s in range(steps):
         key, sub = jax.random.split(key)
-        batch = sample_batch(sub, config["B"], config["max_digits"])
+        batch = sampler(sub, config["B"], config["max_digits"])
         training_step(model, optimizer, batch[:, :-1], batch[:, 1:], mask, config["aux_factor"])
         if eval_every and (s + 1) % eval_every == 0:
             curve.append(((s + 1) * config["B"] * T, float(jitted_loss(model, cx, cy, mask)[0])))

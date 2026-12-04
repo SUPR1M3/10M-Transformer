@@ -14,6 +14,7 @@ class Tokenizer:
             "+":10,
             "=":11,
             " ":12,
+            "-":13,
         }
         self.id_to_token = {
             0:"0",
@@ -29,6 +30,7 @@ class Tokenizer:
             10:"+",
             11:"=",
             12:" ",
+            13:"-",
         }
         self.vocab_size = len(self.token_to_id)
 

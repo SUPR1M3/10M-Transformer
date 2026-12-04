@@ -48,6 +48,34 @@ def sample_batch_k(key, B, n, k_a, k_b):
     return format_batch(k_digits(ka, kla, k_a), k_digits(kb, klb, k_b))
 
 
+def pad(d):                                                      # leading zeros → space
+    seen = (jnp.cumsum(d, axis=1) > 0).at[:, -1].set(True)
+    return jnp.where(seen, d, 12)
+
+
+@partial(jax.jit, static_argnums=(1, 2))
+def sample_batch_sub(key, B, n):
+    """Like sample_batch but 'a-b=c' with a >= b (operands swapped per row where a < b)."""
+    ka, kb = jax.random.split(key)
+    da = jax.random.randint(ka, (B, n), 0, 10)
+    db = jax.random.randint(kb, (B, n), 0, 10)
+    diff = da - db
+    first = jnp.argmax(diff != 0, axis=1)                       # first differing digit decides a < b
+    swap = (jnp.take_along_axis(diff, first[:, None], axis=1) < 0)
+    da, db = jnp.where(swap, db, da), jnp.where(swap, da, db)
+
+    def sub_column(borrow, cols):                     # one column, right to left
+        x, y = cols
+        s = x - y - borrow
+        return (s < 0).astype(jnp.int32), s % 10
+
+    _, dc = jax.lax.scan(sub_column, jnp.zeros(B, jnp.int32), (da.T[::-1], db.T[::-1]))
+    dc = jnp.concatenate([jnp.zeros((1, B), jnp.int32), dc[::-1]], axis=0).T   # (B, n+1), final borrow is 0
+
+    minus, eq = jnp.full((B, 1), 13), jnp.full((B, 1), 11)
+    return jnp.concatenate([pad(da), minus, pad(db), eq, pad(dc)], axis=1)
+
+
 def format_batch(da, db):
     """Digit arrays (B, n), most significant first -> token rows 'a+b=c' with leading zeros as spaces."""
     B = da.shape[0]
@@ -59,10 +87,6 @@ def format_batch(da, db):
 
     carry, dc = jax.lax.scan(add_column, jnp.zeros(B, jnp.int32),(da.T[::-1], db.T[::-1]))
     dc = jnp.concatenate([carry[None], dc[::-1]], axis=0).T      # (B, n+1), most significant first
-
-    def pad(d):                                                  # leading zeros → space
-        seen = (jnp.cumsum(d, axis=1) > 0).at[:, -1].set(True)
-        return jnp.where(seen, d, 12)
 
     plus, eq = jnp.full((B, 1), 10), jnp.full((B, 1), 11)
     return jnp.concatenate([pad(da), plus, pad(db), eq, pad(dc)], axis=1)
@@ -82,5 +106,17 @@ if __name__ == "__main__":
         assert a + b == c, s
 
     print("sampler OK")
+    for r in batch[:3]:
+        print(repr(tokenizer.decode(r)))
+
+    batch = sample_batch_sub(jax.random.key(0), 1000, n)
+    for r in batch:
+        s = tokenizer.decode(r)
+        assert len(s) == 3 * n + 3, s
+        assert s[n] == "-" and s[2 * n + 1] == "=", s
+        a, b, c = int(s[:n]), int(s[n + 1:2 * n + 1]), int(s[2 * n + 2:])
+        assert a >= b and a - b == c, s
+
+    print("subtraction sampler OK")
     for r in batch[:3]:
         print(repr(tokenizer.decode(r)))

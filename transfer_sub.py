@@ -6,6 +6,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.ticker import FuncFormatter
 from config import make_config, make_mask
 from data_gen import sample_batch, sample_batch_sub, sample_batch_mixed
 from evaluation import generate
@@ -16,12 +17,15 @@ from train_checkpoints import best_runs, ckpt_name, N_DIGITS
 import checkpoint
 
 SMOKE      = os.environ.get("SMOKE") == "1"
+PLOT_ONLY  = os.environ.get("PLOT_ONLY") == "1"   # only redraw the plot from the csv and curves json
 TOKENS     = int(float(os.environ.get("TOKENS", 30e6)))
 N_EVAL     = 200 if SMOKE else 20_000          # subtraction eval set for the loss curve
 N_TEST     = 200 if SMOKE else 2_000           # problems for accuracy
 N_CURVE    = 100                               # about this many curve points per run
 THRESHOLDS = [1e-1, 1e-2, 1e-3]
 INITS      = {"finetune": "-", "scratch": "--", "finetune_mixed": ":"}   # init -> line style
+SHARED_COLOR = "#222222"                         # scratch curve shared by several budgets
+KEY_COLOR    = "#9a9a9a"                         # line-style entries in the legend
 PREFIX     = "results_ckpt/smoke_sub_transfer" if SMOKE else "results_ckpt/sub_transfer"
 FIELDS     = ["model", "arch", "C", "L", "D_model", "N", "init", "tokens", "steps", "sub_loss",
               "sub_exact", "sub_value", "add_exact_before", "add_exact_after"] \
@@ -57,29 +61,67 @@ def log_row(row, path=PREFIX + ".csv"):
         w.writerow(row)
 
 
-def plot(df, curves, path):
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
-    for ax, arch in zip(axes, ["dense", "moe"]):
-        for _, r in df[df.arch == arch].iterrows():
-            c = np.array(curves[f"{r.model}/{r.init}"])
-            ax.plot(c[:, 0], c[:, 1], INITS[r.init],
-                    color=COLORS.get(r.C, "#555555"), lw=2)
-        ax.set_yscale("log")
-        ax.set_title(f"{arch}", fontsize=11)
-        ax.set_xlabel("training tokens")
-        ax.grid(alpha=0.3, lw=0.5)
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
-    axes[0].set_ylabel("subtraction eval loss")
-    handles = [Line2D([], [], color=COLORS[C], lw=2, label=f"C={C:.0e}") for C in sorted(set(df.C))] \
-            + [Line2D([], [], color="#555555", lw=2, ls=ls, label=i) for i, ls in INITS.items()]
-    fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
+def smooth(c, k=5):
+    """Rolling median over k curve points; the zero-shot point (0 tokens) is kept as is."""
+    n0 = int(c[0, 0] == 0)
+    med = pd.Series(c[n0:, 1]).rolling(k, center=True, min_periods=1).median().to_numpy()
+    return np.concatenate([c[:n0], np.column_stack([c[n0:, 0], med])])
+
+
+def plot(df, curves, path, zoom=10e6, y_max=20):
+    """Top row: first `zoom` tokens, raw. Bottom row: all tokens, rolling median."""
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7.5), sharey=True)
+    shared = {}                                   # scratch runs shared by several budgets (same arch, L, D): draw once
+    for (arch, L, D), g in df[df.init == "scratch"].groupby(["arch", "L", "D_model"]):
+        if len(g) > 1:
+            shared[(arch, L, D)] = g.index[0]
+    for row, smoothed in zip(axes, [False, True]):
+        for ax, arch in zip(row, ["dense", "moe"]):
+            for i, r in df[df.arch == arch].iterrows():
+                is_shared = r.init == "scratch" and (arch, r.L, r.D_model) in shared
+                if is_shared and shared[(arch, r.L, r.D_model)] != i:
+                    continue
+                c = np.array(curves[f"{r.model}/{r.init}"], dtype=float)
+                c = smooth(c) if smoothed else c
+                ax.plot(c[:, 0], c[:, 1], INITS[r.init], lw=2,
+                        color=SHARED_COLOR if is_shared else COLORS.get(r.C, SHARED_COLOR))
+            ax.set_yscale("log")
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x / 1e6:g}M"))
+            ax.grid(alpha=0.3, lw=0.5)
+            for side in ("top", "right"):
+                ax.spines[side].set_visible(False)
+        max_tok = max(df.tokens.max(), 1)
+        for ax, arch in zip(row, ["dense", "moe"]):
+            if smoothed:
+                ax.set_xlim(0, max_tok)
+                ax.set_title(f"{arch}: all tokens (rolling median of 5 points)", fontsize=11)
+                ax.set_xlabel("training tokens")
+            else:
+                ax.set_xlim(0, min(zoom, max_tok))
+                ax.set_title(f"{arch}: first {min(zoom, max_tok) / 1e6:g}M tokens", fontsize=11)
+        row[0].set_ylabel("subtraction eval loss")
+    axes[0, 0].set_ylim(top=y_max)                 # clips the zero-shot point if it is above y_max
+
+    handles = [Line2D([], [], color=COLORS[C], lw=2, label=f"C={C:.0e}") for C in sorted(set(df.C)) if C in COLORS] \
+            + [Line2D([], [], color=KEY_COLOR, lw=2, ls=ls, label=i) for i, ls in INITS.items()] \
+            + [Line2D([], [], color=SHARED_COLOR, lw=2, ls=INITS["scratch"], label=f"scratch (L{L} D{D})")
+               for L, D in sorted({(L, D) for _, L, D in shared})]
+    fig.legend(handles=handles, loc="lower center", ncol=min(len(handles), 7), fontsize=8, frameon=False)
     fig.suptitle("Addition -> subtraction: fine-tuned (pure or 50% addition mixed) vs scratch", fontsize=12)
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(path, dpi=150)
 
 
+def replot(prefix=PREFIX):
+    df = pd.read_csv(prefix + ".csv")
+    plot(df, json.load(open(prefix + "_curves.json")), prefix + ".png")
+    print(f"wrote {prefix}.png ({len(df)} runs)")
+
+
 if __name__ == "__main__":
+    if PLOT_ONLY:
+        replot()
+        raise SystemExit
     runs = best_runs()
     if SMOKE:
         runs = [r for r in runs if r.arch == "dense" and r.C == 1e13]
@@ -137,7 +179,7 @@ if __name__ == "__main__":
                   f"tok->1e-2={row['tokens_to_0.01']:,.0f} ({dt / 60:.1f} min)", flush=True)
 
     if os.path.exists(PREFIX + ".csv"):
+        replot()
         df = pd.read_csv(PREFIX + ".csv")
-        plot(df, curves, PREFIX + ".png")
         print(df[["model", "init", "sub_loss", "sub_exact", "sub_value", "add_exact_before", "add_exact_after"]
                  + [f"tokens_to_{t:g}" for t in THRESHOLDS]].to_string())

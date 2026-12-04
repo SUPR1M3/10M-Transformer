@@ -138,6 +138,7 @@ SMOKE=1 python train_checkpoints.py           # if no smoke checkpoint exists ye
 SMOKE=1 python transfer_sub.py                # quick check: dense C=1e13, 300 steps, 200 eval problems
 python transfer_sub.py                        # 6 checkpoints x {finetune, scratch, finetune_mixed} -> results_ckpt/sub_transfer*
 TOKENS=60e6 python transfer_sub.py            # token budget per run (default 30e6)
+PLOT_ONLY=1 python transfer_sub.py            # only redraw sub_transfer.png from the csv and curves json
 ```
 
 The tokenizer gains `-` (id 13, vocab 14). `sample_batch_sub` draws `a-b=c` problems with `a >= b` in the same 10-digit format. For each of the 6 checkpoints, `transfer_sub.py` trains two models on subtraction with the same config, seed, learning rate and token budget:
@@ -146,7 +147,7 @@ The tokenizer gains `-` (id 13, vocab 14). `sample_batch_sub` draws `a-b=c` prob
 - `scratch` starts from a new vocab-14 model.
 - `finetune_mixed` starts like `finetune`, but each training row is addition or subtraction with probability 1/2 (`sample_batch_mixed`), so it sees about half as many subtraction tokens.
 
-Both get a fresh optimizer and LR schedule. `sub_transfer.csv` has one row per model and init. It holds the final subtraction eval loss, the exact-match and value accuracy on 2,000 fixed problems, and the tokens needed to first reach eval loss 1e-1, 1e-2 and 1e-3. For both fine-tuned inits it also has the addition exact-match accuracy before and after training. The loss curves are in `sub_transfer_curves.json`; fine-tuned curves also have a zero-shot point at 0 tokens. They are plotted in `sub_transfer.png` against total training tokens (finetune solid, scratch dashed, finetune_mixed dotted). Rows already in the CSV are skipped, so the script can be rerun after a disconnect. Fine-tuned models are not saved.
+Both get a fresh optimizer and LR schedule. `sub_transfer.csv` has one row per model and init. It holds the final subtraction eval loss, the exact-match and value accuracy on 2,000 fixed problems, and the tokens needed to first reach eval loss 1e-1, 1e-2 and 1e-3. For both fine-tuned inits it also has the addition exact-match accuracy before and after training. The loss curves are in `sub_transfer_curves.json`; fine-tuned curves also have a zero-shot point at 0 tokens. They are plotted in `sub_transfer.png` against total training tokens (finetune solid, scratch dashed, finetune_mixed dotted). The top row shows the raw curves for the first 10M tokens. The bottom row shows all tokens with a rolling median over 5 points. The y-axis is clipped at 20. A scratch run that several budgets share (same arch, L and D, e.g. MoE L2 D48 at 1e13 and 1e14) is drawn once in black. Rows already in the CSV are skipped, so the script can be rerun after a disconnect. Fine-tuned models are not saved.
 
 Two conventions to keep in mind when reading results:
 

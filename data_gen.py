@@ -84,6 +84,62 @@ def sample_batch_mixed(key, B, n):
     return jnp.where(use_sub, sample_batch_sub(ks, B, n), sample_batch(ka, B, n))
 
 
+@partial(jax.jit, static_argnums=(1, 2))
+def sample_batch_chain(key, B, n, L):
+    """'a+b=c' in the n-digit format whose longest carry chain is exactly L columns (0 <= L <= n).
+
+    A chain is a run of consecutive columns that each produce a carry (a+b+carry_in >= 10).
+    For L >= 1 one chain starts at a random column s (a+b >= 10), the next L-1 columns have a+b = 9,
+    and the column after it has a+b <= 8. Column s-1 must not carry into s. Other columns are random,
+    but a column whose carry would make a run longer than L is redrawn with a+b+carry_in <= 9.
+    """
+    ks, ku = jax.random.split(key)
+    s = jax.random.randint(ks, (B,), 0, n - L + 1)               # chain start, columns counted from the right
+    u = jax.random.uniform(ku, (n, 4, B))                        # per column: free a, free b, forced a, forced b
+
+    def pick(v, lo, hi):                                         # integer in [lo, hi] from a uniform v
+        return lo + jnp.minimum((v * (hi - lo + 1)).astype(jnp.int32), hi - lo)
+
+    def column(state, inp):                                      # one column, right to left
+        carry, run = state
+        j, (ua, ub, va, vb) = inp
+        in_chain = (L > 0) & (j >= s) & (j < s + L)
+        start, stop, before = in_chain & (j == s), (L > 0) & (j == s + L), (L > 0) & (j == s - 1)
+        fa, fb = pick(ua, 0, 9), pick(ub, 0, 9)                  # free column
+        too_long = (fa + fb + carry >= 10) & ((run + 1 > L) | before)
+        m = 9 - carry                                            # no carry: a+b <= m
+        na = pick(va, 0, m)
+        nb = pick(vb, 0, m - na)
+        a = jnp.where(too_long, na, fa)
+        b = jnp.where(too_long, nb, fb)
+        sa = pick(va, 1, 9)                                      # chain start: a+b >= 10
+        a = jnp.where(start, sa, a)
+        b = jnp.where(start, pick(vb, 10 - sa, 9), b)
+        ma = pick(va, 0, 9)                                      # chain middle: a+b = 9
+        a = jnp.where(in_chain & ~start, ma, a)
+        b = jnp.where(in_chain & ~start, 9 - ma, b)
+        ta = pick(va, 0, 8)                                      # after the chain: a+b <= 8
+        a = jnp.where(stop, ta, a)
+        b = jnp.where(stop, pick(vb, 0, 8 - ta), b)
+        c = (a + b + carry >= 10).astype(jnp.int32)
+        return (c, jnp.where(c == 1, run + 1, 0)), (a, b)
+
+    zeros = jnp.zeros(B, jnp.int32)
+    _, (da, db) = jax.lax.scan(column, (zeros, zeros), (jnp.arange(n), tuple(u.transpose(1, 0, 2))))
+    return format_batch(da[::-1].T, db[::-1].T)                  # (B, n), most significant first
+
+
+def longest_chain(a, b, n):
+    """Plain Python reference: longest run of consecutive carry-producing columns."""
+    carry = run = best = 0
+    for _ in range(n):
+        carry = int(a % 10 + b % 10 + carry >= 10)
+        run = run + 1 if carry else 0
+        best = max(best, run)
+        a, b = a // 10, b // 10
+    return best
+
+
 def format_batch(da, db):
     """Digit arrays (B, n), most significant first -> token rows 'a+b=c' with leading zeros as spaces."""
     B = da.shape[0]
@@ -128,3 +184,13 @@ if __name__ == "__main__":
     print("subtraction sampler OK")
     for r in batch[:3]:
         print(repr(tokenizer.decode(r)))
+
+    for L in range(n + 1):
+        for r in sample_batch_chain(jax.random.key(L), 1000, n, L):
+            s = tokenizer.decode(r)
+            assert len(s) == 3 * n + 3 and s[n] == "+" and s[2 * n + 1] == "=", s
+            a, b, c = int(s[:n]), int(s[n + 1:2 * n + 1]), int(s[2 * n + 2:])
+            assert a + b == c and longest_chain(a, b, n) == L, (L, s)
+    print("carry-chain sampler OK (L = 0..10)")
+    for L in (0, 3, 10):
+        print(L, repr(tokenizer.decode(sample_batch_chain(jax.random.key(0), 1, n, L)[0])))

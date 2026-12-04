@@ -52,6 +52,7 @@ There are two data sources:
 | `train_checkpoints.py` | Retrains and saves the compute-optimal runs (1e13–1e15) |
 | `eval_length.py` | Length-extrapolation eval of those checkpoints on shorter operands |
 | `transfer_sub.py` | Addition -> subtraction transfer: fine-tuned checkpoints vs scratch |
+| `eval_compute.py` | Accuracy vs compute, error by answer position and by longest carry chain |
 | `test_resize.py` | Checks that growing the vocab of a checkpoint keeps its logits |
 | `test_moe.py` | Tests for the MoE layer |
 | `plots.py` | Builds the figures in `figures/` from the files in `results/` |
@@ -148,6 +149,22 @@ The tokenizer gains `-` (id 13, vocab 14). `sample_batch_sub` draws `a-b=c` prob
 - `finetune_mixed` starts like `finetune`, but each training row is addition or subtraction with probability 1/2 (`sample_batch_mixed`), so it sees about half as many subtraction tokens.
 
 Both get a fresh optimizer and LR schedule. `sub_transfer.csv` has one row per model and init. It holds the final subtraction eval loss, the exact-match and value accuracy on 2,000 fixed problems, and the tokens needed to first reach eval loss 1e-1, 1e-2 and 1e-3. For both fine-tuned inits it also has the addition exact-match accuracy before and after training. The loss curves are in `sub_transfer_curves.json`; fine-tuned curves also have a zero-shot point at 0 tokens. They are plotted in `sub_transfer.png` against total training tokens (finetune solid, scratch dashed, finetune_mixed dotted). The top row shows the raw curves for the first 10M tokens. The bottom row shows all tokens with a rolling median over 5 points. The y-axis is clipped at 20. A scratch run that several budgets share (same arch, L and D, e.g. MoE L2 D48 at 1e13 and 1e14) is drawn once in black. Rows already in the CSV are skipped, so the script can be rerun after a disconnect. Fine-tuned models are not saved.
+
+### Run 3: accuracy vs compute and error by answer digit
+
+```bash
+BUDGETS=3e12,3e13,3e14 python train_checkpoints.py   # 6 more compute-optimal checkpoints (default BUDGETS=1e13,1e14,1e15)
+python data_gen.py                                    # sampler self-checks, including the carry-chain sampler
+SMOKE=1 python eval_compute.py                        # quick check on the smoke checkpoint (500 problems, 50 per chain length)
+python eval_compute.py                                # every {arch}_C{C}_L{L}_D{D} checkpoint in CKPT_DIR -> results_ckpt/compute_eval*
+```
+
+`eval_compute.py` evaluates every checkpoint in `CKPT_DIR` with greedy decoding. Models already in the CSV are skipped. It writes two CSVs:
+
+- `compute_eval.csv` has one row per model, measured on 20,000 fixed random 10-digit problems (`sample_batch`, key 777). It holds exact-match and value accuracy, per-token accuracy over the 11 answer positions, per-position accuracy (`pos0` = most significant), exact-match accuracy by number of carries (`carries0`–`carries10`), the eval loss on the same problems, and the sweep loss from `results/runs.csv`.
+- `compute_eval_chains.csv` has exact-match accuracy for each longest carry chain L = 0..10, with 1,000 problems per L from `sample_batch_chain`. A carry chain is a run of consecutive columns that each produce a carry.
+
+The plots (`compute_eval.png`, `compute_eval_positions.png`, `compute_eval_chains.png`) show error rates on log axes. An error rate of 0 is drawn at 1/n with a hollow marker.
 
 Two conventions to keep in mind when reading results:
 

@@ -7,7 +7,7 @@ from sweep import train_run, RESULTS
 import checkpoint
 
 N_DIGITS = 10
-BUDGETS  = [1e13, 1e14, 1e15]
+BUDGETS  = [float(x) for x in os.environ.get("BUDGETS", "1e13,1e14,1e15").split(",")]
 ARCHS    = ["dense", "moe"]
 SMOKE    = os.environ.get("SMOKE") == "1"
 OUT      = "results_ckpt/smoke_retrain.csv" if SMOKE else "results_ckpt/retrain.csv"

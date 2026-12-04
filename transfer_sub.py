@@ -7,7 +7,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from config import make_config, make_mask
-from data_gen import sample_batch, sample_batch_sub
+from data_gen import sample_batch, sample_batch_sub, sample_batch_mixed
 from evaluation import generate
 from eval_length import value_correct, COLORS
 from sweep import train_run
@@ -21,6 +21,7 @@ N_EVAL     = 200 if SMOKE else 20_000          # subtraction eval set for the lo
 N_TEST     = 200 if SMOKE else 2_000           # problems for accuracy
 N_CURVE    = 100                               # about this many curve points per run
 THRESHOLDS = [1e-1, 1e-2, 1e-3]
+INITS      = {"finetune": "-", "scratch": "--", "finetune_mixed": ":"}   # init -> line style
 PREFIX     = "results_ckpt/smoke_sub_transfer" if SMOKE else "results_ckpt/sub_transfer"
 FIELDS     = ["model", "arch", "C", "L", "D_model", "N", "init", "tokens", "steps", "sub_loss",
               "sub_exact", "sub_value", "add_exact_before", "add_exact_after"] \
@@ -61,19 +62,19 @@ def plot(df, curves, path):
     for ax, arch in zip(axes, ["dense", "moe"]):
         for _, r in df[df.arch == arch].iterrows():
             c = np.array(curves[f"{r.model}/{r.init}"])
-            ax.plot(c[:, 0], c[:, 1], "-" if r.init == "finetune" else "--",
+            ax.plot(c[:, 0], c[:, 1], INITS[r.init],
                     color=COLORS.get(r.C, "#555555"), lw=2)
         ax.set_yscale("log")
         ax.set_title(f"{arch}", fontsize=11)
-        ax.set_xlabel("subtraction training tokens")
+        ax.set_xlabel("training tokens")
         ax.grid(alpha=0.3, lw=0.5)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
     axes[0].set_ylabel("subtraction eval loss")
     handles = [Line2D([], [], color=COLORS[C], lw=2, label=f"C={C:.0e}") for C in sorted(set(df.C))] \
-            + [Line2D([], [], color="#555555", lw=2, ls=ls, label=i) for i, ls in [("finetune", "-"), ("scratch", "--")]]
+            + [Line2D([], [], color="#555555", lw=2, ls=ls, label=i) for i, ls in INITS.items()]
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
-    fig.suptitle("Addition -> subtraction: fine-tuned checkpoint vs scratch", fontsize=12)
+    fig.suptitle("Addition -> subtraction: fine-tuned (pure or 50% addition mixed) vs scratch", fontsize=12)
     fig.tight_layout(rect=(0, 0.07, 1, 1))
     fig.savefig(path, dpi=150)
 
@@ -99,13 +100,14 @@ if __name__ == "__main__":
         tokens = 300 * cfg["B"] * T if SMOKE else TOKENS
         eval_every = max(1, tokens // (cfg["B"] * T) // N_CURVE)
 
-        for init in ["finetune", "scratch"]:
+        for init in INITS:
+            finetune = init.startswith("finetune")
             if (name, init) in done:
                 print(f"skip {name}/{init} (already in csv)")
                 continue
-            if init == "finetune":
+            if finetune:
                 if not os.path.isdir(os.path.join(checkpoint.CKPT_DIR, name, "model")):
-                    print(f"missing checkpoint {name}, skipping finetune")
+                    print(f"missing checkpoint {name}, skipping {init}")
                     continue
                 model = checkpoint.load_resized(cfg13, name, vocab_size=14)
                 add_before = accuracy(model, cfg, add_test)[0]
@@ -116,14 +118,15 @@ if __name__ == "__main__":
 
             t0 = time.time()
             res, model, _ = train_run(cfg, n_tokens=tokens, eval_data=eval_data, eval_every=eval_every,
-                                      init_model=model, sampler=sample_batch_sub, return_model=True)
+                                      init_model=model, return_model=True,
+                                      sampler=sample_batch_mixed if init == "finetune_mixed" else sample_batch_sub)
             dt = time.time() - t0
-            curve = ([(0, loss0)] if init == "finetune" else []) + res["curve"]
+            curve = ([(0, loss0)] if finetune else []) + res["curve"]
             sub_exact, sub_value = accuracy(model, cfg, sub_test)
             row = {"model": name, "arch": arch, "C": C, "L": L, "D_model": D, "N": res["N"], "init": init,
                    "tokens": res["D"], "steps": res["steps"], "sub_loss": res["loss"],
                    "sub_exact": sub_exact, "sub_value": sub_value, "add_exact_before": add_before,
-                   "add_exact_after": accuracy(model, cfg, add_test)[0] if init == "finetune" else np.nan,
+                   "add_exact_after": accuracy(model, cfg, add_test)[0] if finetune else np.nan,
                    **{f"tokens_to_{t:g}": tokens_to(curve, t) for t in THRESHOLDS}, "wall_s": round(dt, 1)}
             log_row(row)
             curves[f"{name}/{init}"] = curve

@@ -76,6 +76,14 @@ def sample_batch_sub(key, B, n):
     return jnp.concatenate([pad(da), minus, pad(db), eq, pad(dc)], axis=1)
 
 
+@partial(jax.jit, static_argnums=(1, 2))
+def sample_batch_mixed(key, B, n):
+    """Each row is addition or subtraction with probability 1/2."""
+    ka, ks, kc = jax.random.split(key, 3)
+    use_sub = jax.random.bernoulli(kc, 0.5, (B, 1))
+    return jnp.where(use_sub, sample_batch_sub(ks, B, n), sample_batch(ka, B, n))
+
+
 def format_batch(da, db):
     """Digit arrays (B, n), most significant first -> token rows 'a+b=c' with leading zeros as spaces."""
     B = da.shape[0]

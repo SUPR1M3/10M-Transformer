@@ -14,7 +14,7 @@ def n_params(model, config):
         active -= config["L"] * (config["E"] - config["k"]) * 2 * config["D"] * config["F"]
     return active, total, with_emb
 
-def train_run(config, n_tokens, eval_data, eval_every=None, curve_eval_size=4096):
+def train_run(config, n_tokens, eval_data, eval_every=None, curve_eval_size=4096, return_model=False):
     T = config["seq_len"] - 1
     steps = n_tokens // (config["B"] * T)
     assert steps > 0, f"budget too small: {n_tokens} tokens < one batch"
@@ -35,9 +35,10 @@ def train_run(config, n_tokens, eval_data, eval_every=None, curve_eval_size=4096
 
     final, final_aux_loss = eval_full(model, ex, ey, mask)
     param_cts = n_params(model, config)
-    return {"N": param_cts[0], "N_total": param_cts[1], "N_with_emb": param_cts[2],
-            "D": steps * config["B"] * T, "steps": steps, "loss": final, "aux_loss": final_aux_loss,
-            "curve": curve}
+    result = {"N": param_cts[0], "N_total": param_cts[1], "N_with_emb": param_cts[2],
+              "D": steps * config["B"] * T, "steps": steps, "loss": final, "aux_loss": final_aux_loss,
+              "curve": curve}
+    return (result, model, optimizer) if return_model else result
 
 # eval_data = sample_batch(jax.random.key(12345), 20_000, 5)
 

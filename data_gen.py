@@ -30,6 +30,22 @@ def sample_batch(key, B, n):
     ka, kb = jax.random.split(key)
     da = jax.random.randint(ka, (B, n), 0, 10)       # digits, most significant first
     db = jax.random.randint(kb, (B, n), 0, 10)
+    return format_batch(da, db)
+
+
+@partial(jax.jit, static_argnums=(1, 2))
+def sample_batch_k(key, B, n, k_a, k_b):
+    """n-digit format, but a has at most k_a digits and b at most k_b (leading digits set to 0)."""
+    ka, kb = jax.random.split(key)
+    da = jax.random.randint(ka, (B, n), 0, 10)
+    db = jax.random.randint(kb, (B, n), 0, 10)
+    pos = jnp.arange(n)
+    return format_batch(jnp.where(pos >= n - k_a, da, 0), jnp.where(pos >= n - k_b, db, 0))
+
+
+def format_batch(da, db):
+    """Digit arrays (B, n), most significant first -> token rows 'a+b=c' with leading zeros as spaces."""
+    B = da.shape[0]
 
     def add_column(carry, cols):                      # one column, right to left
         x, y = cols

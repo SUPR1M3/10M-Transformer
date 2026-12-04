@@ -49,6 +49,8 @@ There are two data sources:
 | `pilot.py` | Pilot runs: 3 model sizes × 2 learning rates at 50M tokens |
 | `run_sweep.py` | IsoFLOP sweep over a model-size ladder and a set of compute budgets |
 | `run_all.sh` | Queues the dense and MoE sweeps (written for Colab) |
+| `train_checkpoints.py` | Retrains and saves the compute-optimal runs (1e13–1e15) |
+| `eval_length.py` | Length-extrapolation eval of those checkpoints on shorter operands |
 | `test_moe.py` | Tests for the MoE layer |
 | `plots.py` | Builds the figures in `figures/` from the files in `results/` |
 | `results/` | `runs.csv` (all sweep runs) and `pilot/*.json` (pilot loss curves) |
@@ -105,6 +107,20 @@ python plots.py                        # draw figures/ and print fitted valleys
 
 For each `(L, D)` on the ladder and each budget C, the token count is `C / (6N)`. Runs with fewer than 200 steps, or with more tokens than `MAX_TOKENS`, are skipped. The learning rate follows a power law in N, `3e-3 · (N / 56k)^-0.276`, clipped to the range [7e-4, 3e-3]. This rule came from the pilot runs. The sweep can be resumed: runs already logged in `results/runs.csv` are skipped.
 
+### Checkpoints and length eval
+
+```bash
+export CKPT_DIR=/kaggle/working/checkpoints   # default: ./checkpoints
+SMOKE=1 python train_checkpoints.py           # quick check: dense C=1e13, 300 steps -> smoke_* checkpoint
+SMOKE=1 python eval_length.py                 # quick check on the smoke checkpoint (50 samples per case)
+python train_checkpoints.py                   # retrain the 6 compute-optimal runs -> results_ckpt/retrain.csv
+python eval_length.py                         # -> results_ckpt/length_eval.csv and length_eval.png
+```
+
+`train_checkpoints.py` takes the lowest-loss run of `results/runs.csv` for each arch (dense, MoE) and each C in {1e13, 1e14, 1e15}. It retrains each one with the sweep's config, learning rate, token count and eval set, and saves it as `{arch}_C{C:.0e}_L{L}_D{D}`. Checkpoints that already exist are skipped, so the script can be rerun after a timeout. `retrain.csv` compares each new loss with the sweep loss. Results from a different device can differ somewhat (a CPU retrain of dense 1e13 gave 1.6× the sweep loss).
+
+`eval_length.py` tests 10-digit-trained models on operands with only k digits (k = 1..10), written in the same 10-digit format (`sample_batch_k` in `data_gen.py`). Case `kk` gives both operands k digits. Case `k10` gives `a` k digits and `b` 10 digits. Each case uses 2,000 fixed problems (set with `N_SAMPLES`) and greedy decoding. The CSV holds exact-match accuracy and per-position accuracy (`pos0` = most significant answer position). Five failures per model are printed.
+
 Two conventions to keep in mind when reading results:
 
 - **N** means *active* non-embedding parameters. For MoE, `N_total` also counts the inactive experts.
@@ -136,5 +152,5 @@ Other figures:
 
 ## Notes
 
-- `CKPT_DIR` in `checkpoint.py` and `LOG` in `run_all.sh` contain paths for Google Colab or Google Drive. Change them before running elsewhere.
+- `CKPT_DIR` (env var, default `./checkpoints`) sets where checkpoints go. `LOG` in `run_all.sh` contains a Google Drive path. Change it before running elsewhere.
 - Positional information comes only from learned absolute embeddings. RoPE is listed as a TODO in `AttentionBlock`.

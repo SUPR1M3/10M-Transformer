@@ -3,7 +3,7 @@ import orbax.checkpoint as ocp
 from flax import nnx
 from transformer import Transformer
 
-CKPT_DIR = os.path.abspath("checkpoints")   # on Colab: "/content/drive/MyDrive/jax-addition/checkpoints"
+CKPT_DIR = os.path.abspath(os.environ.get("CKPT_DIR", "checkpoints"))   # e.g. CKPT_DIR=/kaggle/working/checkpoints
 
 def save(model, optimizer, name="addition"):
     ckpt = ocp.StandardCheckpointer()
